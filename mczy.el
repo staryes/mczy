@@ -474,7 +474,7 @@ Return committed text for commit states, otherwise nil."
   "Apply STATES, render the display, and return committed strings."
   (let (commits)
     (dolist (state states)
-      (when-let ((commit (mczy--apply-state state)))
+      (when-let* ((commit (mczy--apply-state state)))
         (push commit commits)))
     (when (eq mczy--state 'committing)
       (mczy--reset-state))
@@ -659,7 +659,7 @@ session.  Otherwise keep composing."
     ;; offset plus key position) -- unless it points past the last, partial
     ;; page, in which case it is ordinary input like any other key.
     (let ((global (and (eq mczy--state 'choosing)
-                       (when-let ((idx (mczy--candidate-key-index char)))
+                       (when-let* ((idx (mczy--candidate-key-index char)))
                          (+ (* (length mczy-candidate-keys)
                                (mczy--clamped-page))
                             idx)))))
