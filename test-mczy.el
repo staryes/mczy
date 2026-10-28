@@ -152,6 +152,18 @@ Return the result events the input method hands back to the command loop."
         (should (string-match-p "甲\n" text))
         (should (string-match-p "乙\n" text))))))
 
+(ert-deftest mczy-candidate-layout-falls-back-to-vertical ()
+  "A horizontal line wider than the window renders vertically instead."
+  (mczy-test--with-buffer
+    (setq mczy--state 'choosing
+          mczy--candidates (list "甲" (make-string (window-max-chars-per-line) ?乙))
+          mczy--page 0)
+    (mczy--render)
+    (should (string-match-p "甲\n" (mczy-test--overlay-text)))
+    (setq mczy--candidates '("甲" "乙"))
+    (mczy--render)
+    (should-not (string-match-p "甲\n" (mczy-test--overlay-text)))))
+
 (ert-deftest mczy-candidate-page-move-wraps ()
   (let ((mczy-candidate-keys "012"))
     (mczy-test--with-buffer

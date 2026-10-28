@@ -525,6 +525,16 @@ in the display buffer, where the buffer-local state does not live."
      (propertize "|" 'face 'mczy-cursor-face)
      (propertize (concat (substring text cursor) " ") 'face face))))
 
+(defun mczy--format-candidates-overlay (candidates page)
+  "Return the propertized candidate box for PAGE of CANDIDATES."
+  (let* ((cands (with-temp-buffer
+                  (mczy--render-candidates candidates page)
+                  (buffer-string)))
+         (cands (if (eq mczy-candidate-layout 'vertical)
+                    (replace-regexp-in-string "\n" "\n " cands)
+                  cands)))
+    (propertize (concat " " cands " ") 'face 'mczy-overlay-face)))
+
 (defun mczy--marking-field (marking key)
   "Return KEY's value from a MARKING payload alist."
   (cadr (assq key marking)))
@@ -564,14 +574,21 @@ in the display buffer, where the buffer-local state does not live."
                  (_
                   (let ((preedit-line (mczy--format-preedit-overlay preedit cursor)))
                     (if (eq state 'choosing)
-                        (let* ((cands (with-temp-buffer
-                                        (mczy--render-candidates candidates page)
-                                        (buffer-string)))
-                               (cands (if (eq mczy-candidate-layout 'vertical)
-                                          (replace-regexp-in-string "\n" "\n " cands)
-                                        cands))
-                               (cand-line (propertize (concat " " cands " ")
-                                                      'face 'mczy-overlay-face)))
+                        (let ((cand-line (mczy--format-candidates-overlay
+                                          candidates page)))
+                          ;; Redisplay puts the cursor after the whole
+                          ;; after-string, so a horizontal line wider than
+                          ;; the window drags auto-hscroll along and hides
+                          ;; the leading candidates.  Go vertical instead.
+                          (when (and (eq mczy-candidate-layout 'horizontal)
+                                     (> (string-width cand-line)
+                                        (- (window-max-chars-per-line
+                                            (get-buffer-window))
+                                           hscroll-margin)))
+                            (setq cand-line
+                                  (let ((mczy-candidate-layout 'vertical))
+                                    (mczy--format-candidates-overlay
+                                     candidates page))))
                           (concat preedit-line "\n" cand-line))
                       preedit-line))))))
           (overlay-put mczy--overlay 'after-string after)
