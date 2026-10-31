@@ -15,7 +15,7 @@ McBopomofo 的互動編輯控制器(`KeyHandler`)+ 組句引擎,接成一個獨�
 | `DictionaryService.cpp` | no-op stub,取代上游唯一與 compose 無關卻纏 fcitx 的 .cpp。 |
 | `fcitx-shim/fcitx-utils/*.h` | ~15 行 no-op 標頭,讓上游碼在無 fcitx 下編譯(angle-include,`-I` 覆蓋)。 |
 
-唯一外部相依:**ICU**(僅 `Big5Utils` 用到)。
+唯一外部相依:**ICU**(`Big5Utils` 與 `IcuTransformInputHelper` 用到)。
 
 ## 編譯
 

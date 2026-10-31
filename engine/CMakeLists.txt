@@ -35,7 +35,10 @@ add_executable(mczy-engine
   ${MCB}/KeyHandler.cpp
   ${MCB}/InputState.cpp
   ${MCB}/NumberInputHelper.cpp
+  ${MCB}/IcuTransformInputHelper.cpp   # ICU transliterator (Ctrl-\ romanization)
 )
+
+find_package(ICU COMPONENTS uc i18n REQUIRED)
 
 target_include_directories(mczy-engine PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/fcitx-shim   # <fcitx-utils/*> stubs; -I wins for angle includes
@@ -46,4 +49,5 @@ target_include_directories(mczy-engine PRIVATE
 target_link_libraries(mczy-engine PRIVATE
   McBopomofoLMLib gramambular2_lib MandarinLib
   Big5UtilsLib BopomofoBraille ChineseNumbersLib RomanNumbersLib
+  ICU::uc ICU::i18n
 )
