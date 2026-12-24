@@ -79,6 +79,17 @@ Return the result events the input method hands back to the command loop."
       (should (string-match-p "中|文" text))
       (should (string-match-p "4: 鐘" text)))))
 
+(ert-deftest mczy-truncated-buffer-pads-overlay-lines ()
+  (mczy-test--with-buffer
+    (setq truncate-lines t)
+    (insert "0123456789")
+    (mczy--apply-states
+     '((choosing (buffer "中文") (cursor 1) (candidates "中文" "中"))))
+    (let ((lines (split-string (mczy-test--overlay-text) "\n")))
+      (should (> (length lines) 1))
+      (dolist (l (cdr lines))
+        (should (string-prefix-p (make-string 10 ?\s) l))))))
+
 (ert-deftest mczy-apply-states-returns-commit-strings ()
   (mczy-test--with-buffer
     (let ((commits (mczy--apply-states '((commit "鐘文") (empty)))))

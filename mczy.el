@@ -560,7 +560,13 @@ in the display buffer, where the buffer-local state does not live."
   "Show preedit, candidates, or marking info in an overlay near point."
   (when (buffer-live-p mczy--editing-buffer)
     (with-current-buffer mczy--editing-buffer
-      (let ((pos (point)))
+      (let* ((pos (point))
+             ;; In a non-wrapping buffer the overlay's "\n" lines start at
+             ;; buffer column 0, which is off-screen once the window is
+             ;; hscrolled.  Pad them to point's column to stay beside it.
+             (pad (if truncate-lines
+                      (make-string (current-column) ?\s)
+                    "")))
         (unless (and (overlayp mczy--overlay)
                      (eq (overlay-buffer mczy--overlay) (current-buffer)))
           (when (overlayp mczy--overlay)
@@ -581,7 +587,8 @@ in the display buffer, where the buffer-local state does not live."
                           ;; the window drags auto-hscroll along and hides
                           ;; the leading candidates.  Go vertical instead.
                           (when (and (eq mczy-candidate-layout 'horizontal)
-                                     (> (string-width cand-line)
+                                     (> (+ (string-width pad)
+                                           (string-width cand-line))
                                         (- (window-max-chars-per-line
                                             (get-buffer-window))
                                            hscroll-margin)))
@@ -591,6 +598,8 @@ in the display buffer, where the buffer-local state does not live."
                                      candidates page))))
                           (concat preedit-line "\n" cand-line))
                       preedit-line))))))
+          (unless (string-empty-p pad)
+            (setq after (replace-regexp-in-string "\n" (concat "\n" pad) after t t)))
           (overlay-put mczy--overlay 'after-string after)
           (overlay-put mczy--overlay 'priority 1000))))))
 
