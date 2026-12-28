@@ -6,7 +6,7 @@
 
 核心打字手感與小麥注音同步：
 
-- 整句智慧組字：Gramambular2 在讀音節點格子上走出機率最高的一整句
+- 整句智慧組字：在 Gramambular2 的讀音節點格子上走出機率最高的一整句，並參考前後詞的關係
 - 同音字回改：游標移回任一節點重選，整句就地重排。節點仍記著自己的注音，不必刪掉重打
 - 自訂詞：組字時框選一段詞加入個人詞庫，引擎即時 reload，當下就選得到並提升排序。
   個人詞庫寫在 `~/.emacs.d/mczy-user-phrases.txt`，不在 repo 內，更新或重編引擎都不會動到
@@ -24,7 +24,8 @@
 
 專案組織上：
 
-- 重用 McBopomofo 的 controller（`KeyHandler` / `InputState`）與引擎，以 submodule vendor，**未改一行**
+- 重用 McBopomofo 的 controller（`KeyHandler` / `InputState`）與引擎，以 submodule vendor，不改上游檔案
+- 選整句時多看前後詞的關係（小麥只看每個詞自己的分數），「再／在」這類同音字較少選錯，見[選字準度](#選字準度)
 - 直接使用 McBopomofo macOS 版產生的詞庫 `data.txt`
 - 代價是引擎的 C++ binary 要在安裝時編譯一次，如同 `vterm` 之於 `vterm-module`
 
@@ -178,6 +179,20 @@ cmake --build engine/build -j
 
 mode line 顯示 **麥注**（注音）或 **麥Aa**（英文）。
 
+## 選字準度
+
+打完整句、完全不選字時的結果，測的是打聲調的注音：
+
+| 整句全對（單字正確率） | Common Voice 1000 句 | 日常短句 165 句 |
+|---|---|---|
+| 小麥原本的方法 | 71.7%（94.9%） | 74.5%（95.3%） |
+| 麥注，參考前後詞 | 78.5%（96.3%） | 89.1%（97.9%） |
+
+1000 句裡有 87 句從錯變對，也有 19 句從對變錯。參數用另外 400 句挑選，沒有用這 1000 句。
+前後詞的次數來自 PTT 問答語料，所以口語句子進步較多，公文用語較少。
+
+想用回小麥原本的方法，在載入 `mczy` 前加上 `(setenv "MCZY_CONTEXT" "")`。
+
 ## 與類似方案的比較
 
 | | mczy | 系統 IME（gcin / fcitx5 / 內建） | pyim | liberime / RIME |
@@ -227,9 +242,13 @@ mode line 顯示 **麥注**（注音）或 **麥Aa**（英文）。
 
 ## 授權
 
-本專案自身的程式碼（`mczy.el`、`engine/main.cpp`、`engine/DictionaryService.cpp`、建置腳本）
+本專案自身的程式碼（`mczy.el`、`engine/main.cpp`、`engine/ContextWalk.cpp`、`engine/DictionaryService.cpp`、建置腳本）
 以 **MIT** 釋出，見 [`LICENSE`](LICENSE)。
 
 引擎重用的 McBopomofo 原始碼與詞庫 `data.txt` 同為 **MIT**，來自上游
 [`fcitx5-mcbopomofo`](https://github.com/openvanilla/fcitx5-mcbopomofo)。這份 repo
-**不重新散布**任何上游程式碼或詞庫：它們以 submodule 釘在上游 commit，由使用者 clone 時自上游取得。
+**不重新散布**上游程式碼或完整詞庫：它們以 submodule 釘在上游 commit，由使用者 clone 時自上游取得。
+
+`engine/context/context.txt` 記錄前後詞出現的次數，以小麥詞庫的詞統計
+[Gossiping-Chinese-Corpus](https://github.com/zake7749/Gossiping-Chinese-Corpus)（**Apache-2.0**，見
+[`LICENSE-corpus.txt`](engine/context/LICENSE-corpus.txt)）而來，只有詞與次數，沒有語料原文。

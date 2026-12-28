@@ -10,8 +10,10 @@ McBopomofo 的互動編輯控制器(`KeyHandler`)+ 組句引擎,接成一個獨�
 
 | 檔 | 作用 |
 | --- | --- |
-| `vendor/fcitx5-mcbopomofo/` | 上游 submodule(釘 `c29fd08`)。重用 `KeyHandler` / `InputState` / `Engine/*`,**未改一行**。 |
+| `vendor/fcitx5-mcbopomofo/` | 上游 submodule(釘 `c29fd08`)。重用 `KeyHandler` / `InputState` / `Engine/*`,不改上游檔案。 |
 | `main.cpp` | sexp-over-stdio 迴圈 + `StateCallback`→sexp 序列化(取代 `McBopomofo.cpp` 前端)。 |
+| `ContextWalk.cpp` | 在上游的格子上選整句,多看前後詞的關係。CMake 編譯 `KeyHandler.cpp` 的副本,只把其中的 `grid_.walk()` 換成它。 |
+| `context/` | 前後詞次數 `context.txt`,與產生它的 `build.py`。 |
 | `DictionaryService.cpp` | no-op stub,取代上游唯一與 compose 無關卻纏 fcitx 的 .cpp。 |
 | `fcitx-shim/fcitx-utils/*.h` | ~15 行 no-op 標頭,讓上游碼在無 fcitx 下編譯(angle-include,`-I` 覆蓋)。 |
 
@@ -34,6 +36,8 @@ cmake --build build -j
 # 選填第二參數:自訂字庫檔(框選加詞時寫入並 reload);也可用 MCZY_USER_PHRASES
 ./build/mczy-engine vendor/fcitx5-mcbopomofo/data/data.txt ~/.emacs.d/mczy-user-phrases.txt
 ```
+
+前後詞資料預設用 `context/context.txt`;`MCZY_CONTEXT=<路徑>` 可換檔,設成空字串則用上游原本的整句選字。
 
 逐行餵指令,每回合回 0..N 個狀態 sexp + 一個 `(done t|nil)` 終結:
 

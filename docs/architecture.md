@@ -50,7 +50,8 @@ Emacs 本來就是一個有自己 buffer、自己游標、自己 commit 時機�
 | `mczy.el` | 純 elisp | 按鍵路由、游標旁 overlay 顯示、候選鍵選字、commit、交棒給 emacs-everywhere |
 | `mczy-engine` | C++ binary | 把下面四件外包重活包成一個 stdio 程式 |
 | McBopomofo **InputController** | 重用 C++ | **互動編輯狀態機**:游標停在哪個 node、左移重選同音字、釘字後重走整句、Shift+左右拉區塊加詞、Backspace/Enter/Esc/聲調/標點的處理 |
-| **Gramambular2** | 重用 C++ | 組句演算法:在 node 格子上走機率最高的路徑 |
+| **Gramambular2** | 重用 C++ | 組句的 node 格子:每段讀音有哪些詞、各幾分 |
+| `ContextWalk` | 本專案 C++ | 在格子上走機率最高的路徑,分數含前後詞的關係 |
 | **Mandarin / libFormosa** | 重用 C++ | 把按鍵拼成合法注音音節 |
 | **McBopomofoLM** + 詞庫 | 重用 C++ + 資料 | 提供有哪些字詞、各自的機率 |
 
@@ -190,6 +191,8 @@ filter 用 `accept-process-output` 同步 `read` 到 `(done …)` 為止,不做�
 - **不用 JSON,用 sexp** - Emacs 當 client,sexp 跟 `read` 天作之合;通用性在這裡沒用,反而是成本。
 - **不做 Emacs dynamic module,做獨立 stdio 程序** - module 會把每平台 ABI 耦合加回來,還會在 crash 時拖垮整個 Emacs,正好打到想躲的點。獨立程序讓後端可換,elisp 那側不管後端是 C++ 還是別的都一樣。
 - **不堅持純 elisp** - 現代 Emacs(vterm / treesit / pdf-tools / LSP …)早就是「elisp 當膠水、重活外包原生程式」的生態。把選字引擎外包是這條主線,不是例外。
+- **前後詞的關係做在引擎外層** - 上游的 `ReadingGrid::walk()` 只加總每個詞自己的分數。`ContextWalk` 透過格子的公開介面
+  另外走一次,所以 submodule 不必改;使用者選過的字、個人詞庫與最近選字的優先順序和上游相同。候選清單的順序也沒有變。
 - **不用 pyim / RIME 當引擎** - 給不出小麥那種節點層回改的手感(見上)。
 - **不以 posframe 為基礎** - 它靠 GUI child frame,終端生不出來,跟核心動機衝突;留作 GUI 選配。
 - **照抄 Emacs 內建 `quail.el` 的同型結構** - `input-method-function` 入口 + composition-time keymap + 組字導引顯示,
