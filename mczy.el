@@ -56,6 +56,17 @@
   :type 'file
   :group 'mczy)
 
+(defcustom mczy-keyboard-layout 'standard
+  "Bopomofo keyboard layout.
+A change takes effect at the next composition, no restart needed."
+  :type '(choice (const :tag "Standard (大千)" standard)
+                 (const :tag "ETen (倚天)" eten)
+                 (const :tag "Hsu (許氏)" hsu)
+                 (const :tag "ETen 26 (倚天 26 鍵)" eten26)
+                 (const :tag "IBM" ibm)
+                 (const :tag "Hanyu Pinyin (漢語拼音)" hanyu-pinyin))
+  :group 'mczy)
+
 (defcustom mczy-response-timeout 2.0
   "Seconds to wait for mczy-engine to finish one command turn."
   :type 'number
@@ -179,8 +190,14 @@ working even when `default-directory' is some unrelated editing buffer."
   "Face for the inline candidate selection overlay."
   :group 'mczy)
 
-(defvar-local mczy--process nil
-  "Buffer-local mczy-engine process.")
+(defvar mczy--process nil
+  "The mczy-engine process, shared by all buffers.
+Recently picked candidates live in the engine's memory, so the process
+outlives `C-\\' and buffer switches.  Sharing is safe because only one
+composition session runs at a time and each one leaves the engine empty.")
+
+(defvar mczy--process-stamp nil
+  "Value of `mczy--current-stamp' that `mczy--process' was started with.")
 
 (defvar-local mczy--state 'empty
   "Current engine state.")
@@ -324,8 +341,30 @@ next process chunk."
         mczy--page 0
         mczy--marking nil))
 
+(defun mczy--current-stamp ()
+  "Return a value that changes when the engine must be restarted.
+Covers the settings passed to the engine and the files it has loaded."
+  (cons mczy-keyboard-layout
+        (mapcar (lambda (path)
+                  (let ((file (mczy--resolve-path path)))
+                    (cons file (file-attribute-modification-time
+                                (file-attributes file)))))
+                (list mczy-engine-path mczy-data-path
+                      mczy-user-phrases-path))))
+
+(defun mczy--refresh-process ()
+  "Ensure a live engine that matches the current settings and files.
+Call this only between compositions: a restart drops the engine state.
+A missing binary (say, in the middle of a rebuild) keeps the old engine."
+  (if (and (process-live-p mczy--process)
+           (or (equal mczy--process-stamp (mczy--current-stamp))
+               (not (file-executable-p
+                     (mczy--resolve-path mczy-engine-path)))))
+      mczy--process
+    (mczy--start-process)))
+
 (defun mczy--ensure-process ()
-  "Return a live mczy-engine process for this buffer."
+  "Return a live mczy-engine process."
   (if (process-live-p mczy--process)
       mczy--process
     (mczy--start-process)))
@@ -347,7 +386,7 @@ and ICU (macOS: brew install cmake icu4c)."
                      " && cmake --build engine/build -j"))))
 
 (defun mczy--start-process ()
-  "Start mczy-engine for the current buffer."
+  "Start mczy-engine, replacing the running one if any."
   (interactive)
   (when (process-live-p mczy--process)
     (delete-process mczy--process))
@@ -363,23 +402,32 @@ and ICU (macOS: brew install cmake icu4c)."
         (error "mczy-engine is not executable: %s" engine-path)))
     (unless (file-readable-p data-path)
       (error "McBopomofo data file is not readable: %s" data-path))
-    (let ((proc (make-process
-                 :name "mczy-engine"
-                 :buffer nil
-                 :command (list engine-path data-path
-                                (mczy--resolve-path mczy-user-phrases-path))
-                 :connection-type 'pipe
-                 :coding 'utf-8-unix
-                 :noquery t
-                 :filter #'mczy--process-filter)))
+    (let* ((default-directory mczy--base-dir)
+           (proc (make-process
+                   :name "mczy-engine"
+                   :buffer nil
+                   :command (list engine-path data-path
+                                  (mczy--resolve-path mczy-user-phrases-path))
+                   :connection-type 'pipe
+                   :coding 'utf-8-unix
+                   :noquery t
+                   :filter #'mczy--process-filter)))
       (set-process-query-on-exit-flag proc nil)
       (process-put proc 'pending-output "")
       (setq mczy--process proc)
       (mczy--reset-state)
+      (when (and (assq 'error (car (mczy--send-command
+                                    (list 'layout mczy-keyboard-layout))))
+                 (not (eq mczy-keyboard-layout 'standard)))
+        (display-warning
+         'mczy "引擎不支援 `mczy-keyboard-layout' 的設定，請執行 M-x mczy-compile-engine 重新編譯"))
+      ;; Taken after the round trip above: by then the engine has created
+      ;; the user phrase file if it was missing.
+      (setq mczy--process-stamp (mczy--current-stamp))
       proc)))
 
 (defun mczy--stop-process ()
-  "Stop this buffer's mczy-engine process."
+  "Stop the shared mczy-engine process."
   (interactive)
   (when (process-live-p mczy--process)
     (delete-process mczy--process))
@@ -641,24 +689,50 @@ KEY is a character, an event, or a vector of events; with RESET non-nil
         ((listp key) key)
         (t (list key))))
 
+(defun mczy--composing-p ()
+  "Non-nil while the engine holds uncommitted text."
+  (memq mczy--state '(inputting choosing marking)))
+
+(defun mczy--commit-pending ()
+  "Commit the text being composed and return it as a list of characters.
+Esc first leaves the candidate box or the marking state, or drops an
+unfinished reading; Return then commits whatever is left."
+  (when (mczy--composing-p)
+    (let ((commits (mczy--apply-states (car (mczy--send-command '(key esc))))))
+      (when (mczy--composing-p)
+        (setq commits
+              (append commits
+                      (mczy--apply-states
+                       (car (mczy--send-command '(key return)))))))
+      (string-to-list (apply #'concat commits)))))
+
 (defun mczy--fall-through (key)
   "End the session, returning KEY's events for Emacs to handle.
+Text still being composed is committed ahead of KEY, never discarded.
 Fall-through events MUST be returned from `input-method-function' (which
 are processed once, unfiltered), never pushed onto `unread-command-events'
 \(which re-enters the input method and loops forever)."
   (setq mczy--result-events
-        (append mczy--result-events (mczy--key-events key))
+        (append mczy--result-events
+                (mczy--commit-pending)
+                (mczy--key-events key))
         mczy--translating nil))
 
 (defun mczy--run-command (command fallback-key)
   "Send COMMAND, apply the reply, and steer the composition session.
 On commit, queue the committed characters as result events and end the
-session.  When the engine reports the key was not absorbed (`done' nil),
-hand FALLBACK-KEY back to Emacs and end the session.  When the engine
-absorbed the key but composition ended (state empty), just end the
-session.  Otherwise keep composing."
-  (pcase-let ((`(,states . ,done) (mczy--send-command command)))
+session.  When the engine reports the key was not absorbed (`done' nil)
+and nothing is being composed, hand FALLBACK-KEY back to Emacs and end the
+session; during composition such a key is ignored.  When the engine
+absorbed the key but composition ended (state empty), just end the session.
+Otherwise keep composing."
+  (pcase-let ((was-marking (eq mczy--state 'marking))
+              (`(,states . ,done) (mczy--send-command command)))
     (let ((commits (mczy--apply-states states)))
+      ;; Adding a marked phrase writes the phrase file, and the engine
+      ;; reloads it by itself: that change is no reason to restart.
+      (when was-marking
+        (setq mczy--process-stamp (mczy--current-stamp)))
       (cond
        (commits
         (setq mczy--result-events
@@ -666,7 +740,8 @@ session.  Otherwise keep composing."
                       (apply #'append (mapcar #'string-to-list commits)))
               mczy--translating nil))
        ((null done)
-        (mczy--fall-through fallback-key))
+        (unless (mczy--composing-p)
+          (mczy--fall-through fallback-key)))
        ((eq mczy--state 'empty)
         (setq mczy--translating nil))))))
 
@@ -731,6 +806,12 @@ and become bopomofo like any other letter)."
   "Send NAME as a named `(key NAME)' command."
   (setq mczy--space-run 0)
   (mczy--run-command (list 'key name) (this-single-command-raw-keys)))
+
+(defun mczy--handle-arrow-key (name delta)
+  "Page candidates by DELTA while choosing; otherwise send NAME."
+  (if (mczy--page-move delta)
+      (setq mczy--space-run 0)
+    (mczy--handle-named-key name)))
 
 (defun mczy--handle-shift-key (name)
   "Send NAME with the shift modifier: `(key NAME shift)'.
@@ -814,6 +895,14 @@ them immediately instead of waiting for a prefix completion (e.g. `C-x')."
   (setq mczy--space-run 0)
   (mczy--fall-through (this-single-command-raw-keys)))
 
+(defun mczy--cancel ()
+  "Discard the composition and hand `C-g' back to Emacs."
+  (interactive)
+  (setq mczy--space-run 0)
+  (when (mczy--composing-p)
+    (mczy--apply-states (car (mczy--send-command '(reset)))))
+  (mczy--fall-through (this-single-command-raw-keys)))
+
 (defun mczy-reset ()
   "Reset mczy composition state."
   (interactive)
@@ -834,12 +923,16 @@ keys drive the engine, and the named keys below override the defaults."
   (let ((map (make-keymap)))
     ;; Control keys mczy does not claim fall through (and end the session).
     ;; C-b/C-f/TAB/RET/DEL etc. are re-bound to engine keys just below.
+    ;; ESC stays unbound: on a terminal it starts arrow keys and M- keys, and
+    ;; binding it would cut those sequences short (see `mczy--decode-map').
     (dotimes (i 32)
-      (define-key map (vector i) #'mczy--other-command))
+      (unless (= i ?\e)
+        (define-key map (vector i) #'mczy--other-command)))
     (dotimes (offset 95)
       (let ((char (+ 32 offset)))
         (unless (= char ?\s)
           (define-key map (string char) #'mczy--handle-character))))
+    (define-key map (kbd "C-g") #'mczy--cancel)
     (define-key map (kbd "SPC") #'mczy--handle-space)
     ;; Named engine keys (C-b/C-f mirror Left/Right, Emacs-style).
     (pcase-dolist (`(,key . ,name)
@@ -847,11 +940,17 @@ keys drive the engine, and the named keys below override the defaults."
                      ("\t" . tab)
                      ([?\C-?] . backspace) ([backspace] . backspace)
                      ([delete] . delete) ([escape] . esc)
-                     ("\C-b" . left) ("\C-f" . right)
-                     ([left] . left) ([right] . right) ([up] . up)
-                     ([down] . down) ([home] . home) ([end] . end)))
+                     ([home] . home) ([end] . end)))
       (define-key map key
                   (lambda () (interactive) (mczy--handle-named-key name))))
+    ;; Arrows move within the composition, and page the candidate box.
+    (pcase-dolist (`(,key ,name ,delta)
+                   '(("\C-b" left -1) ("\C-f" right 1)
+                     ([left] left -1) ([right] right 1)
+                     ([up] up -1) ([down] down 1)))
+      (define-key map key
+                  (lambda () (interactive)
+                    (mczy--handle-arrow-key name delta))))
     ;; Shift+Left/Right (and GUI-only C-S-b/C-S-f mirrors): mark a phrase
     ;; span to add to the user dictionary.
     ;; TTY can't distinguish C-S-f/C-S-b; pick a TTY-reachable
@@ -892,6 +991,35 @@ keys drive the engine, and the named keys below override the defaults."
           (copy-sequence mczy-toggle-candidate-layout-key)))
   mczy--composition-map)
 
+;;; Terminal Esc
+
+(defconst mczy--escape-delay 0.05
+  "Seconds to wait before taking a terminal's ESC byte as the Esc key.")
+
+(defun mczy--decode-map ()
+  "Return the `input-decode-map' to use during a composition session.
+A terminal sends the same ESC byte for the Esc key and as the start of
+arrow and M- keys, so Emacs would wait for another key before acting on
+Esc.  Here an ESC that nothing follows is decoded as `escape' at once."
+  (if (display-graphic-p)
+      input-decode-map
+    (let ((esc-map (lookup-key input-decode-map [?\e]))
+          (map (make-sparse-keymap)))
+      (unless (keymapp esc-map)
+        (setq esc-map (make-sparse-keymap)))
+      (set-keymap-parent map input-decode-map)
+      (define-key map [?\e]
+                  `(menu-item "" ,esc-map
+                              :filter
+                              ,(lambda (binding)
+                                 (if (and (equal (this-single-command-raw-keys)
+                                                 [?\e])
+                                          (not (input-pending-p))
+                                          (sit-for mczy--escape-delay))
+                                     [escape]
+                                   binding))))
+      map)))
+
 ;;; Input method entry
 
 (defun mczy--translate (first-key)
@@ -907,13 +1035,14 @@ handler ends the session or an unbound key sequence falls through."
         (mczy--overlay nil)
         (input-method-function nil)
         (overriding-terminal-local-map (mczy--composition-keymap))
+        (input-decode-map (mczy--decode-map))
         (echo-keystrokes 0)
         (help-char nil)
         (cursor-type-was-local (local-variable-p 'cursor-type))
         (previous-cursor-type cursor-type)
         last-command-event last-command this-command)
     (mczy--reset-state)
-    (mczy--ensure-process)
+    (mczy--refresh-process)
     (mczy--render)
     (when mczy-hide-cursor-while-composing
       (setq-local cursor-type nil))
@@ -922,7 +1051,9 @@ handler ends the session or an unbound key sequence falls through."
           (mczy--add-unread-command-events first-key)
           (while mczy--translating
             (mczy--render)
-            (let* ((keyseq (read-key-sequence nil nil nil t))
+            (let* (;; The -vector variant: a string result would turn M-f
+                   ;; into the character ?\xe6.
+                   (keyseq (read-key-sequence-vector nil nil nil t))
                    (cmd (lookup-key (mczy--composition-keymap) keyseq)))
               (if (commandp cmd)
                   (progn
@@ -979,8 +1110,7 @@ it.  Otherwise start a composition session."
 (defun mczy--exit-from-minibuffer ()
   "Deactivate mczy when leaving a minibuffer it was activated in.
 Mirrors `quail-exit-from-minibuffer': a minibuffer entered with
-`inherit-input-method' activates mczy in its own buffer (a second
-engine); without this its engine process would leak on exit."
+`inherit-input-method' activates mczy in its own buffer."
   (deactivate-input-method)
   (when (<= (minibuffer-depth) 1)
     (remove-hook 'minibuffer-exit-hook #'mczy--exit-from-minibuffer)))
@@ -1009,7 +1139,7 @@ With negative ARG, deactivate it.  Sets a buffer-local
   (if (and arg (< (prefix-numeric-value arg) 0))
       (mczy-deactivate)
     (setq deactivate-current-input-method-function #'mczy-deactivate)
-    (mczy--start-process)
+    (mczy--refresh-process)
     (setq mczy--english-mode nil
           mczy--space-run 0)
     (setq-local input-method-function #'mczy--input-method)
@@ -1021,8 +1151,9 @@ With negative ARG, deactivate it.  Sets a buffer-local
       (add-hook 'minibuffer-exit-hook #'mczy--exit-from-minibuffer))))
 
 (defun mczy-deactivate ()
-  "Deactivate the mczy input method in this buffer."
-  (mczy--stop-process)
+  "Deactivate the mczy input method in this buffer.
+The engine keeps running so that recent candidate choices are remembered."
+  (mczy--overlay-hide)
   (setq mczy--active nil)
   (kill-local-variable 'input-method-function))
 

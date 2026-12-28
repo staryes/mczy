@@ -100,6 +100,7 @@ filter 用 `accept-process-output` 同步 `read` 到 `(done …)` 為止,不做�
 (key left shift)   ; 後綴 shift / ctrl 加修飾鍵
 (select 0)         ; 在選字狀態選第 N 個候選(0-based)
 (reset)            ; 清空組字
+(layout eten)      ; 鍵盤排列:standard eten hsu eten26 ibm hanyu-pinyin;同時清空組字
 ```
 
 回傳(stdout),一回合依序印出 0..N 個 state,最後一個 `(done …)` 收尾:
@@ -133,13 +134,19 @@ filter 用 `accept-process-output` 同步 `read` 到 `(done …)` 為止,不做�
   在選字狀態用 `q/w/e/r/u/i/o/p` 選前 8 個候選。終端下不需要滑鼠或像素定位。
   互動中也可用 `M-x mczy-set-candidate-keys` 設定並立即重畫候選列。
 - **候選分頁**:engine 一次吐全部同音字,前端每頁顯示 `mczy-candidate-keys` 個 + `[頁/總頁]` 指示;
-  `PageDown` / `PageUp` 翻頁(只在選字狀態作用,否則照常 fall through),候選鍵選的是**當前頁**對應的字。
+  `PageDown` / `PageUp` 或方向鍵翻頁(前者只在選字狀態作用,否則照常 fall through),候選鍵選的是**當前頁**對應的字。
   打冷僻字也選得到,不再卡在前 N 個。
 - **框選加入自訂字庫**:組字時 `Shift+←` / `Shift+→` 框選一段(2-8 字、且尚未在詞庫中),overlay 顯示
   `head[marked]tail` 與可否加入;按 `Enter` 把該詞加進 `mczy-user-phrases-path`
   (預設 `~/.emacs.d/mczy-user-phrases.txt`),engine 立即 reload → 該詞當下就選得到、並提升其排序。
   自加詞無詞庫授權問題(是使用者自己的資料)。引擎以第三個參數收這個檔路徑。
 - 組字中的游標移動支援左右鍵,也支援 Emacs 習慣的 `C-b` / `C-f`。
+- **組字不會被別的鍵弄丟**:遇到 mczy 沒用到的鍵,先 commit 已組好的字(未拼完的注音捨棄),再把該鍵交還
+  Emacs;只有 `C-g` 會整段放棄。
+- **引擎由所有 buffer 共用**,`C-\` 關閉時也不結束:最近選字的記憶在引擎的 process 裡,關掉就沒了。引擎執行檔、
+  詞庫、個人詞庫或鍵盤排列有變動時,下一次組字前自動重啟(約 10 ms)。
+- **終端的 ESC**:Esc 鍵與方向鍵、`M-` 鍵在終端都以同一個 ESC byte 開頭,組字期間以 `mczy--decode-map` 區分,
+  0.05 秒內沒有後續輸入才當作 Esc 鍵。
 - 未 commit 的組字顯示在游標旁的 overlay,目標 buffer 只在 commit 後收到純文字,不會被組字中途污染。
 - posframe 留作 **GUI 下的選配**,不是基礎。
 - **要顧的 corner case:** overlay 貼著游標畫,所以在 minibuffer 裡打中文(`M-x`、isearch、各種 prompt)時,

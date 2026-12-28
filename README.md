@@ -11,7 +11,8 @@
 - 自訂詞：組字時框選一段詞加入個人詞庫，引擎即時 reload，當下就選得到並提升排序。
   個人詞庫寫在 `~/.emacs.d/mczy-user-phrases.txt`，不在 repo 內，更新或重編引擎都不會動到
 - 候選直排／橫排：組字中按 **F8** 即時切換，長候選字或窄視窗時直排較好讀
-- 記憶最近選字、候選分頁（冷僻字也翻得到）、候選鍵可自訂
+- 鍵盤排列可選：大千（預設）、倚天、許氏、倚天 26 鍵、IBM、漢語拼音
+- 記憶最近選字（關掉輸入法再開、換 buffer 都還記得）、候選分頁（冷僻字也翻得到）、候選鍵可自訂
 
 與 macOS / fcitx5 版的差別：
 
@@ -104,6 +105,7 @@ cmake --build engine/build -j
 |------------------------------------|-----------------------------------------------------|-----------------------------------------------------|
 | `mczy-engine-path`                 | `engine/build/mczy-engine`（相對 `mczy.el`）        | 引擎執行檔路徑                                      |
 | `mczy-data-path`                   | `engine/vendor/.../data/data.txt`（相對 `mczy.el`） | McBopomofo 詞庫 `data.txt` 路徑                     |
+| `mczy-keyboard-layout`             | `standard`                                          | 鍵盤排列：`standard`、`eten`、`hsu`、`eten26`、`ibm`、`hanyu-pinyin` |
 | `mczy-candidate-keys`              | `"1234567890"`                                      | 選字狀態下的候選鍵                                  |
 | `mczy-candidate-layout`            | `horizontal`                                        | 候選排列方向，`horizontal` 或 `vertical`            |
 | `mczy-toggle-candidate-layout-key` | `<f8>`                                              | 組字中切換直橫排的按鍵，須為單一鍵；設 `nil` 可停用 |
@@ -122,7 +124,7 @@ cmake --build engine/build -j
 
 自建詞庫預設放在 `~/.emacs.d/mczy-user-phrases.txt`（即 `locate-user-emacs-file` 的位置），
 刻意放在 repo 之外；`git pull`、`rm -rf engine/build` 重編都不會碰到它，備份 `.emacs.d` 就一併帶走。
-檔案不存在時由引擎建立；框選加詞是附加寫入，之後立刻 reload，不必重啟。也可以直接用編輯器手動維護。
+檔案不存在時由引擎建立；框選加詞是附加寫入，之後立刻 reload，不必重啟。也可以直接用編輯器手動維護，存檔後下一次組字就會生效。
 
 格式（每行「詞 讀音」、`#` 註解）見
 [`examples/user-phrases.txt`](examples/user-phrases.txt)。
@@ -135,6 +137,18 @@ cmake --build engine/build -j
 候選的排列方向可以隨時改，選字框顯示時也有效：候選字較長（整句詞組）或視窗較窄時，
 直排一行一個比較好掃。停用 `mczy-toggle-candidate-layout-key` 後仍可用
 `M-x mczy-toggle-candidate-layout`。
+
+## 組字中的按鍵
+
+| 按鍵 | 組字中 | 選字框開啟時 |
+| --- | --- | --- |
+| `←` `→`、`C-b` `C-f` | 移動組字游標 | 上一頁／下一頁 |
+| `↑` `↓` | `↓` 開啟選字框 | 上一頁／下一頁 |
+| `Esc` | 清掉還沒拼完的注音 | 關閉選字框 |
+| `C-g` | 放棄整段組字 | 放棄整段組字 |
+| 麥注沒用到的鍵（`C-a`、`C-x`、`M-f`、滑鼠點擊⋯） | 先送出組好的字，再執行該鍵 | 同左 |
+
+更新 repo 後請執行一次 `M-x mczy-compile-engine`，引擎的修正才會生效；編完不必重開 Emacs。
 
 ## 中英切換
 

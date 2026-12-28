@@ -20,6 +20,10 @@
 (let ((default-directory (file-name-directory (or load-file-name buffer-file-name))))
   (load (expand-file-name "mczy.el" default-directory) nil t))
 
+;; Never touch the real user dictionary.
+(setq mczy-user-phrases-path (make-temp-file "mczy-test-phrases"))
+(add-hook 'kill-emacs-hook (lambda () (delete-file mczy-user-phrases-path)))
+
 (defmacro mczy-test--with-buffer (&rest body)
   "Run BODY in a temp target buffer with an isolated overlay."
   (declare (indent 0))
@@ -29,6 +33,8 @@
          (with-temp-buffer
            (setq mczy--editing-buffer (current-buffer))
            ,@body)
+       ;; The engine is shared and remembers picks; don't leak them between tests.
+       (mczy--stop-process)
        (when (overlayp mczy--overlay)
          (ignore-errors (delete-overlay mczy--overlay))))))
 
@@ -476,6 +482,131 @@ mark, Enter to add, Enter to commit -- and the phrase lands in the file."
         (mczy--stop-process)
         (delete-file tmp)))))
 
+;;; Pending text survives keys mczy does not handle
+
+(ert-deftest mczy-pending-text-is-committed-before-foreign-key ()
+  "A key mczy does not handle commits the sentence, then runs."
+  (mczy-test--needs-engine)
+  (mczy-test--with-buffer
+    (let ((zhongwen (string-to-list "5j/ jp6")))
+      (dolist (key '(?\C-a ?\C-x ?\M-f f5 prior (mouse-1 (nil 1 (0 . 0) 0))))
+        (should (equal (mczy-test--type (append zhongwen (list key)))
+                       (append (string-to-list "中文") (list key)))))
+      ;; from the candidate box, the marking state, and mid-syllable
+      (should (equal (mczy-test--type (append zhongwen (list ?\s ?\C-a)))
+                     (append (string-to-list "中文") '(?\C-a))))
+      (should (equal (mczy-test--type (append zhongwen (list 'S-left ?\C-a)))
+                     (append (string-to-list "中文") '(?\C-a))))
+      (should (equal (mczy-test--type (append zhongwen (list ?5 ?\C-a)))
+                     (append (string-to-list "中文") '(?\C-a))))
+      (should (equal (mczy-test--type (list ?5 ?\C-a)) '(?\C-a)))
+      ;; C-g is the way to discard
+      (should (equal (mczy-test--type (append zhongwen (list ?\C-g)))
+                     '(?\C-g)))
+      (should (eq mczy--state 'empty)))))
+
+(ert-deftest mczy-navigation-keys-stay-in-candidate-box ()
+  "Arrows page the candidate box; other unused named keys are ignored."
+  (mczy-test--needs-engine)
+  (mczy-test--with-buffer
+    (cl-flet ((pick (&rest keys)
+                (mczy-test--type
+                 (append (string-to-list "5j/ ") '(?\s) keys '(?1 ?\r)))))
+      (let ((first (pick))
+            (second (pick 'next)))
+        (should-not (equal first second))
+        (dolist (key '(right down ?\C-f))
+          (should (equal (pick key) second)))
+        (should (equal (pick 'right 'left) first))
+        (should (equal (pick 'down 'up) first))
+        (dolist (key '(home end S-left S-right))
+          (should (equal (pick key) first)))))))
+
+(ert-deftest mczy-escape-cancels-punctuation-list ()
+  (mczy-test--needs-engine)
+  (mczy-test--with-buffer
+    (should (null (mczy-test--type (list ?` 'escape))))
+    (should (equal (mczy-test--type
+                    (append (string-to-list "5j/ `") '(escape ?\r)))
+                   (string-to-list "中")))))
+
+(ert-deftest mczy-terminal-escape-sequences-are-decoded ()
+  "On a terminal, arrows and M- keys arrive as ESC sequences."
+  (mczy-test--needs-engine)
+  (mczy-test--with-buffer
+    (let ((input-decode-map (make-sparse-keymap)))
+      (define-key input-decode-map "\eOD" [left])
+      (should (equal (mczy-test--type
+                      (append (string-to-list "5j/ jp6\eOD") '(?\s ?4 ?\r)))
+                     (string-to-list "鐘文")))
+      (should (equal (mczy-test--type (string-to-list "jp6\ef"))
+                     (append (string-to-list "文") '(?\e ?f)))))))
+
+;;; Shared engine
+
+(ert-deftest mczy-recent-choice-survives-toggle-and-buffers ()
+  (mczy-test--needs-engine)
+  (let ((default-word nil)
+        (picked nil))
+    (unwind-protect
+        (progn
+          (mczy--stop-process)
+          (with-temp-buffer
+            (activate-input-method "chinese-mczy")
+            (setq default-word (mczy-test--type (string-to-list "5j/ \r"))
+                  picked (mczy-test--type (string-to-list "5j/  3\r")))
+            (should-not (equal default-word picked))
+            (deactivate-input-method)
+            (activate-input-method "chinese-mczy")
+            (should (equal (mczy-test--type (string-to-list "5j/ \r")) picked)))
+          (with-temp-buffer
+            (activate-input-method "chinese-mczy")
+            (should (equal (mczy-test--type (string-to-list "5j/ \r"))
+                           picked))))
+      (mczy--stop-process))))
+
+(ert-deftest mczy-engine-restarts-only-for-outside-changes ()
+  "Adding a phrase keeps the engine; editing the phrase file reloads it."
+  (mczy-test--needs-engine)
+  (let* ((tmp (make-temp-file "mczy-up"))
+         (mczy-user-phrases-path tmp))
+    (mczy-test--with-buffer
+      (unwind-protect
+          (progn
+            ;; the file's last line has no newline, as hand edits may leave it
+            (write-region "測試詞 ㄘㄜˋ-ㄕˋ-ㄘˊ" nil tmp nil 'silent)
+            (mczy-test--type (list ?5 ?j ?/ ?\s ?j ?p ?6 'left ?\s ?4
+                                   'end 'S-left 'S-left ?\r ?\r))
+            (with-temp-buffer
+              (insert-file-contents tmp)
+              (should (string= (buffer-string)
+                               "測試詞 ㄘㄜˋ-ㄕˋ-ㄘˊ\n鐘文 ㄓㄨㄥ-ㄨㄣˊ\n")))
+            (let ((proc mczy--process))
+              (mczy-test--type (string-to-list "5j/ \r"))
+              (should (eq proc mczy--process))
+              (write-region "忠紋 ㄓㄨㄥ-ㄨㄣˊ\n" nil tmp nil 'silent)
+              (set-file-times tmp (time-add nil 5))
+              (should (equal (mczy-test--type (string-to-list "5j/ jp6\r"))
+                             (string-to-list "忠紋")))
+              (should-not (eq proc mczy--process))))
+        (mczy--stop-process)
+        (delete-file tmp)))))
+
+(ert-deftest mczy-keyboard-layouts ()
+  "中文 typed in every layout; switching applies at the next composition."
+  (mczy-test--needs-engine)
+  (mczy-test--with-buffer
+    (unwind-protect
+        (pcase-dolist (`(,layout . ,keys)
+                       '((standard . "5j/ jp6") (eten . ",x- x92")
+                         (hsu . "jxl xnd") (eten26 . "gxl xnf") (ibm . "rsb scm")
+                         (hanyu-pinyin . "zhong wen2")))
+          (let ((mczy-keyboard-layout layout))
+            (should (equal (mczy-test--type
+                            (append (string-to-list keys) '(?\r)))
+                           (string-to-list "中文")))))
+      (mczy--stop-process))))
+
 ;;; M3c: space-triggered Chinese/English toggle (and its `mczy-space-toggle' gate)
 
 (ert-deftest mczy-single-space-toggles-to-english-when-idle ()
@@ -594,8 +725,8 @@ only from an empty buffer."
       (mczy--stop-process))))
 
 (ert-deftest mczy-minibuffer-exit-cleans-up ()
-  "M3b: leaving an inherit-IM minibuffer must stop the engine and drop the
-local `input-method-function' (else each minibuffer use leaks an engine).
+  "M3b: leaving an inherit-IM minibuffer must drop the local
+`input-method-function' and keep the shared engine.
 Drives the cleanup path directly; the live minibuffer/isearch round-trip
 still needs manual verification."
   (mczy-test--needs-engine)
@@ -604,7 +735,8 @@ still needs manual verification."
     (let ((proc mczy--process))
       (should (process-live-p proc))
       (mczy--exit-from-minibuffer)
-      (should-not (process-live-p proc))
+      (should (process-live-p proc))
+      (should (eq proc mczy--process))
       (should-not (local-variable-p 'input-method-function)))))
 
 (ert-deftest mczy-reset-clears-engine-state ()

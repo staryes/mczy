@@ -16,6 +16,8 @@
 //            (key left shift)     trailing tokens shift / ctrl add modifiers
 //            (select 0)           pick candidate N (0-based) in a choosing state
 //            (reset)              clear all composing state
+//            (layout eten)        keyboard layout: standard eten hsu eten26 ibm
+//                                 hanyu-pinyin; also clears composing state
 //   stdout:  (inputting (buffer "中文") (cursor 2))
 //            (choosing (buffer "中文") (cursor 2) (candidates "中文" "鐘紋" ...))
 //            (commit "中文")
@@ -62,11 +64,13 @@ class FileUserPhraseAdder : public UserPhraseAdder {
   void addUserPhrase(const std::string_view& reading,
                      const std::string_view& phrase) override {
     {
+      const bool needsNewline = lacksTrailingNewline();
       std::ofstream out(path_, std::ios::app);
       // One shared dict file; a second engine instance appending
       // concurrently could interleave lines.  Fine for single-composition use;
       // add locking only if multi-buffer simultaneous adds become real.
       if (!out) return;
+      if (needsNewline) out << "\n";
       out << phrase << " " << reading << "\n";
     }
     lm_->loadUserPhrases(path_.c_str(), nullptr);
@@ -77,6 +81,15 @@ class FileUserPhraseAdder : public UserPhraseAdder {
                         const std::string_view&) override {}
 
  private:
+  // A hand-edited file may end without a newline; appending to it directly
+  // would glue the new phrase onto the last line and corrupt both.
+  bool lacksTrailingNewline() const {
+    std::ifstream in(path_, std::ios::binary | std::ios::ate);
+    if (!in || in.tellg() <= 0) return false;
+    in.seekg(-1, std::ios::end);
+    return in.get() != '\n';
+  }
+
   std::shared_ptr<McBopomofoLM> lm_;
   std::string path_;
 };
@@ -227,6 +240,18 @@ Key buildKey(const std::vector<std::string>& args) {
   return Key::asciiKey(spec.empty() ? 0 : spec[0], shift, ctrl);
 }
 
+const Formosa::Mandarin::BopomofoKeyboardLayout* layoutFromName(
+    const std::string& name) {
+  using Layout = Formosa::Mandarin::BopomofoKeyboardLayout;
+  if (name == "standard") return Layout::StandardLayout();
+  if (name == "eten") return Layout::ETenLayout();
+  if (name == "hsu") return Layout::HsuLayout();
+  if (name == "eten26") return Layout::ETen26Layout();
+  if (name == "ibm") return Layout::IBMLayout();
+  if (name == "hanyu-pinyin") return Layout::HanyuPinyinLayout();
+  return nullptr;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -314,8 +339,19 @@ int main(int argc, char** argv) {
     bool accepted = true;
 
     if (cmd.verb == "key") {
-      accepted = keyHandler->handle(buildKey(cmd.args), state.get(),
-                                    stateCallback, errorCallback);
+      const Key key = buildKey(cmd.args);
+      auto* punctuationList =
+          dynamic_cast<InputStates::ChoosingPunctuationList*>(state.get());
+      if (punctuationList && key.ascii == Key::ESC) {
+        // KeyHandler leaves this to the frontend.  Without it, the list's
+        // placeholder (a full-width space) stays in the composing buffer.
+        size_t originalCursor = punctuationList->originalCursor;
+        keyHandler->candidatePanelPunctuationListCancelled(originalCursor,
+                                                           stateCallback);
+      } else {
+        accepted = keyHandler->handle(key, state.get(), stateCallback,
+                                      errorCallback);
+      }
     } else if (cmd.verb == "select") {
       auto* cc = dynamic_cast<InputStates::ChoosingCandidate*>(state.get());
       long n = cmd.args.empty() ? -1 : std::strtol(cmd.args[0].c_str(), nullptr, 10);
@@ -331,6 +367,16 @@ int main(int argc, char** argv) {
       keyHandler->reset();
       state = std::make_unique<InputStates::Empty>();
       std::cout << "(empty)\n";
+    } else if (cmd.verb == "layout") {
+      auto* layout = cmd.args.empty() ? nullptr : layoutFromName(cmd.args[0]);
+      if (layout) {
+        keyHandler->reset();
+        keyHandler->setKeyboardLayout(layout);
+        state = std::make_unique<InputStates::Empty>();
+        std::cout << "(empty)\n";
+      } else {
+        std::cout << "(error)\n";
+      }
     } else {
       std::cout << "(error)\n";
     }
