@@ -2,8 +2,8 @@
 // sexp-over-stdio, instead of fcitx5's preedit/candidate API.
 //
 // This is the M1 feasibility spike. It reuses KeyHandler + InputState + the
-// McBopomofo engine unmodified (see engine/vendor) and replaces ONLY the fcitx5
-// frontend (McBopomofo.cpp) with this stdio loop. The seam this implements is
+// McBopomofo engine from engine/vendor, replaces the fcitx5 frontend
+// (McBopomofo.cpp) with this stdio loop, and picks sentences with ContextWalk. The seam this implements is
 // documented in docs/m0-seam-notes.md:
 //   · key entry  -> KeyHandler::handle(Key, state, StateCallback, ErrorCallback)
 //   · state seam -> the StateCallback (here: serialize InputState -> sexp)
@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "ContextWalk.h"
 #include "Engine/McBopomofoLM.h"
 #include "Engine/UTF8Helper.h"
 #include "Engine/VariantAnnotator.h"
@@ -245,6 +246,15 @@ int main(int argc, char** argv) {
   if (!lm->isDataModelLoaded()) {
     std::cerr << "error: could not load language model from: " << dataPath << "\n";
     return 1;
+  }
+
+  // Word-context data for sentence conversion. $MCZY_CONTEXT names another file;
+  // set it to an empty string to convert the way upstream McBopomofo does.
+  const char* contextEnv = std::getenv("MCZY_CONTEXT");
+  std::string contextPath = contextEnv ? contextEnv : MCZY_CONTEXT_PATH;
+  if (!contextPath.empty() && !mczy::contextWalker().load(contextPath.c_str())) {
+    std::cerr << "warning: could not load word-context data from: "
+              << contextPath << "\n";
   }
 
   // Optional user-phrase dictionary: argv[2] or $MCZY_USER_PHRASES.  Created

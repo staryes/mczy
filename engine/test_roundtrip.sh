@@ -52,4 +52,23 @@ check2 '(marking (head "") (marked "鐘文") (tail "") (acceptable t))' \
                                                "框選: 鐘文 markable as a new phrase"
 check2 '(candidates "鐘文"'                     "reload: 鐘文 selectable after add"
 
+# 前後詞: 等待半年[再]決定 needs the neighbouring words; on its own ㄗㄞˋ is 在.
+# An empty MCZY_CONTEXT restores upstream's conversion.
+sentence=()
+for k in 2 / 3 2 9 4 1 0 4 s u 0 6 y 9 4 r m , 6 2 u / 4; do sentence+=("(key \"$k\")"); done
+out3=$(printf '%s\n' "${sentence[@]}" | "$BIN" "$DATA")
+out4=$(printf '%s\n' "${sentence[@]}" | MCZY_CONTEXT= "$BIN" "$DATA")
+if grep -qF '(buffer "等待半年再決定")' <<<"$out3"; then echo "ok: 前後詞: 再 chosen by context"
+else echo "FAIL: 前後詞: 再 chosen by context"; fail=1; fi
+if grep -qF '(buffer "等待半年在決定")' <<<"$out4"; then echo "ok: empty MCZY_CONTEXT turns context off"
+else echo "FAIL: empty MCZY_CONTEXT turns context off"; fail=1; fi
+
+# A character the user added for a reading stays its default.
+printf '丼 ㄉㄨㄥˋ\n' > "$UP"
+out5=$(printf '%s\n' '(key "t")' '(key space)' '(key "2")' '(key "j")' '(key "/")' '(key "4")' \
+  | "$BIN" "$DATA" "$UP")
+rm -f "$UP"
+if grep -qF '(buffer "吃丼")' <<<"$out5"; then echo "ok: 自訂單字 keeps priority"
+else echo "FAIL: 自訂單字 keeps priority"; fail=1; fi
+
 if [ "$fail" -eq 0 ]; then echo "PASS"; else echo "FAILED"; exit 1; fi

@@ -29,10 +29,26 @@ add_subdirectory(${MCB}/BopomofoBraille ${CMAKE_CURRENT_BINARY_DIR}/BopomofoBrai
 add_subdirectory(${MCB}/ChineseNumbers  ${CMAKE_CURRENT_BINARY_DIR}/ChineseNumbers)
 add_subdirectory(${MCB}/RomanNumbers    ${CMAKE_CURRENT_BINARY_DIR}/RomanNumbers)
 
+# KeyHandler converts sentences in one place, KeyHandler::walk(). Build a copy
+# that calls ContextWalk there instead of the grid's own walk, leaving the
+# submodule itself untouched.
+set(WALK_UPSTREAM "latestWalk_ = grid_.walk();")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MCB}/KeyHandler.cpp)
+file(READ ${MCB}/KeyHandler.cpp KEY_HANDLER_SOURCE)
+string(FIND "${KEY_HANDLER_SOURCE}" "${WALK_UPSTREAM}" WALK_POSITION)
+if(WALK_POSITION EQUAL -1)
+  message(FATAL_ERROR "KeyHandler::walk() changed upstream; update WALK_UPSTREAM in CMakeLists.txt")
+endif()
+string(REPLACE "${WALK_UPSTREAM}" "latestWalk_ = mczy::contextWalker().walk(grid_);"
+       KEY_HANDLER_SOURCE "${KEY_HANDLER_SOURCE}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/KeyHandlerWithContext.cpp
+     "#include \"ContextWalk.h\"\n${KEY_HANDLER_SOURCE}")
+
 add_executable(mczy-engine
   main.cpp
+  ContextWalk.cpp
   DictionaryService.cpp        # no-op stub, replaces upstream's fcitx-coupled .cpp
-  ${MCB}/KeyHandler.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/KeyHandlerWithContext.cpp
   ${MCB}/InputState.cpp
   ${MCB}/NumberInputHelper.cpp
   ${MCB}/IcuTransformInputHelper.cpp   # ICU transliterator (Ctrl-\ romanization)
@@ -40,7 +56,12 @@ add_executable(mczy-engine
 
 find_package(ICU COMPONENTS uc i18n REQUIRED)
 
+target_compile_definitions(mczy-engine PRIVATE
+  MCZY_CONTEXT_PATH="${CMAKE_CURRENT_SOURCE_DIR}/context/context.txt"
+)
+
 target_include_directories(mczy-engine PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}               # ContextWalk.h
   ${CMAKE_CURRENT_SOURCE_DIR}/fcitx-shim   # <fcitx-utils/*> stubs; -I wins for angle includes
   ${MCB}
   ${MCB}/Engine
