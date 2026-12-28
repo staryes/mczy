@@ -1014,6 +1014,7 @@ Esc.  Here an ESC that nothing follows is decoded as `escape' at once."
                               ,(lambda (binding)
                                  (if (and (equal (this-single-command-raw-keys)
                                                  [?\e])
+                                          (not (input-pending-p))
                                           (sit-for mczy--escape-delay))
                                      [escape]
                                    binding))))

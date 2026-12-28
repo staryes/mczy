@@ -33,6 +33,8 @@
          (with-temp-buffer
            (setq mczy--editing-buffer (current-buffer))
            ,@body)
+       ;; The engine is shared and remembers picks; don't leak them between tests.
+       (mczy--stop-process)
        (when (overlayp mczy--overlay)
          (ignore-errors (delete-overlay mczy--overlay))))))
 
@@ -537,8 +539,8 @@ mark, Enter to add, Enter to commit -- and the phrase lands in the file."
       (should (equal (mczy-test--type
                       (append (string-to-list "5j/ jp6\eOD") '(?\s ?4 ?\r)))
                      (string-to-list "鐘文")))
-      (should (equal (mczy-test--type (string-to-list "5j/ \ef"))
-                     (append (string-to-list "中") '(?\e ?f)))))))
+      (should (equal (mczy-test--type (string-to-list "jp6\ef"))
+                     (append (string-to-list "文") '(?\e ?f)))))))
 
 ;;; Shared engine
 
